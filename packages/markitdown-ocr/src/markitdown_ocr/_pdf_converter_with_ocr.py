@@ -387,7 +387,7 @@ class PdfConverterWithOCR(DocumentConverter):
             # pdfplumber failed (e.g. malformed EOF) — try PyMuPDF for rendering
             markdown_parts = []
             try:
-                import fitz  # PyMuPDF
+                import pymupdf as fitz
 
                 pdf_bytes.seek(0)
                 doc = fitz.open(stream=pdf_bytes.read(), filetype="pdf")
