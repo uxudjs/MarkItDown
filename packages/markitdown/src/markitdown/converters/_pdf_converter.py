@@ -536,8 +536,13 @@ class PdfConverter(DocumentConverter):
 
         assert isinstance(file_stream, io.IOBase)
 
-        # Read file stream into BytesIO for compatibility with pdfplumber
-        pdf_bytes = io.BytesIO(file_stream.read())
+        # BytesIO.getvalue() can share its immutable backing bytes with a new
+        # reader. Keep independent cursors and consume the input as read() did.
+        if type(file_stream) is io.BytesIO and file_stream.tell() == 0:
+            pdf_bytes = io.BytesIO(file_stream.getvalue())
+            file_stream.seek(0, io.SEEK_END)
+        else:
+            pdf_bytes = io.BytesIO(file_stream.read())
 
         try:
             # Single pass: check every page for form-style content.
@@ -547,10 +552,9 @@ class PdfConverter(DocumentConverter):
             # keep memory usage constant regardless of page count.
             markdown_chunks: list[str] = []
             form_page_count = 0
-            plain_page_indices: list[int] = []
 
             with pdfplumber.open(pdf_bytes) as pdf:
-                for page_idx, page in enumerate(pdf.pages):
+                for page in pdf.pages:
                     page_content = _extract_form_content_from_words(page)
 
                     if page_content is not None:
@@ -558,7 +562,6 @@ class PdfConverter(DocumentConverter):
                         if page_content.strip():
                             markdown_chunks.append(page_content)
                     else:
-                        plain_page_indices.append(page_idx)
                         text = page.extract_text()
                         if text and text.strip():
                             markdown_chunks.append(text.strip())

@@ -35,6 +35,9 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: 'packages/*/pyproject.toml'
+      - name: Enable the large PDF memory benchmarks on manual runs
+        if: github.event_name == 'workflow_dispatch' && matrix.python == '3.13'
+        run: python -m pip install fpdf2
       - name: Test the checked-out core and CLI
         run: |
           python -m pip install './packages/markitdown[all]' openai pytest

@@ -83,6 +83,31 @@ def _mock_pdfplumber_open(pages):
 class TestPdfMemoryOptimization:
     """Test that PDF conversion cleans up per-page caches to limit memory."""
 
+    @pytest.mark.parametrize("prefix", [b"", b"already consumed"])
+    def test_buffered_input_preserves_range_and_cursor(self, prefix):
+        """The fallback reads exactly the PDF range without rewinding the caller."""
+        from markitdown import StreamInfo
+        from markitdown.converters import PdfConverter
+
+        payload = b"%PDF-1.7\n"
+        source = io.BytesIO(prefix + payload)
+        source.seek(len(prefix))
+
+        def fallback(reader):
+            assert reader is not source
+            assert source.tell() == len(prefix) + len(payload)
+            assert reader.read() == payload
+            return "text"
+
+        with (
+            patch("pdfplumber.open", side_effect=EOFError),
+            patch("pdfminer.high_level.extract_text", side_effect=fallback),
+        ):
+            result = PdfConverter().convert(source, StreamInfo(extension=".pdf"))
+
+        assert result.text_content == "text"
+        assert source.tell() == len(prefix) + len(payload)
+
     def test_page_close_called_on_every_page(self):
         """Verify page.close() is called on every page during conversion.
 
