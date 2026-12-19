@@ -1,18 +1,66 @@
 name: tests
-on: [pull_request]
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/**'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - '.github/workflows/tests.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        # A main push checks the production Python. PRs and manual runs cover all supported versions.
+        python: ${{ fromJSON(github.event_name == 'push' && '["3.13"]' || '["3.10","3.11","3.12","3.13"]') }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: |
-            3.10
-            3.11
-            3.12
-      - name: Install Hatch
-        run: pipx install hatch
-      - name: Run tests
-        run: cd packages/markitdown; hatch test
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: 'packages/*/pyproject.toml'
+      - name: Test the checked-out core and CLI
+        run: |
+          python -m pip install './packages/markitdown[all]' openai pytest
+          python -m pip check
+          python -m pytest -q packages/markitdown/tests
+      - name: Test the bundled plugins and MCP entry point
+        if: matrix.python == '3.13'
+        run: |
+          python -m pip install ./packages/markitdown-ocr ./packages/markitdown-sample-plugin ./packages/markitdown-mcp
+          python -m pip check
+          python -m pytest -q packages/markitdown-ocr/tests
+          python -m pytest -q packages/markitdown-sample-plugin/tests
+          markitdown-mcp --help
+          python -c "from markitdown_mcp.__main__ import create_starlette_app, mcp; create_starlette_app(mcp._mcp_server)"
+
+  container:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check local images without publishing
+        run: |
+          docker build -t markitdown-local .
+          printf 'markdown-smoke\n' | docker run --rm -i --network none markitdown-local -x .txt | grep -F markdown-smoke
+          docker build -t markitdown-mcp-local packages/markitdown-mcp
+          docker run --rm --network none markitdown-mcp-local --help
